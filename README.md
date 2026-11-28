@@ -5,6 +5,23 @@ on 128 colour pads, on 16 MPC-style pads (banks A–H) and on the keys.
 
 ![ChopKey](docs/chopkey_ui.png)
 
+## Download
+
+Get the latest version from the **[Releases page](https://github.com/dollaman04-lgtm/Chop-Key/releases)**:
+
+| File | What it is |
+|---|---|
+| **ChopKey-x.x.x.dmg** | Mac installer (Apple Silicon and Intel, macOS 11+). Installs the **AU** (Logic, GarageBand), **VST3** (MPC software, Ableton, FL Studio, Studio One...), **CLAP** (Bitwig, Reaper, FL Studio) and the **standalone app**. |
+| **ChopKey-x.x.x.pkg** | The same installer without the disk image. |
+| **chopkey-x.x.x-mpc.zip** | **ChopKey for MPC standalone** (Key 37, Key 61, Live, Live II, Live III, One, X, XL, Force). Unzip it into a `VST2 Plugins` folder on a USB stick or SD card. See [mpc/ChopKey/README.md](mpc/ChopKey/README.md). |
+
+Every push to `main` builds both in GitHub Actions. Pushing a tag like `v1.0.1` also
+publishes them on the Releases page.
+
+**About VST2:** current Macs and DAWs use AU, VST3 and CLAP, and Steinberg no longer licenses
+the VST2 SDK. So the desktop ChopKey ships as AU + VST3 + CLAP, which together cover every
+current DAW.
+
 ## What's on the screen
 
 **Top bar**

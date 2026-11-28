@@ -1,0 +1,16 @@
+{
+  "name": "ChopKey",
+  "manufacturer": "JR Audio",
+  "version": "1.0.0",
+  "format": "vst2",
+  "kind": "instrument",
+  "uid": "JRCk",
+  "category": "Sampler",
+  "numInputs": 0,
+  "numOutputs": 2,
+  "file32": "VST/chopkey-arm32.so",
+  "file64": "VST/chopkey-arm64.so",
+  "description": "Sample chopper: put WAVs in Content/Samples, ChopKey chops them at the hits or on a grid and plays the chops from the pads and keys.",
+  "author": "JR Audio",
+  "license": "MIT"
+}

@@ -1,0 +1,51 @@
+{
+  "kit": { "theme": "amber", "accent": "FFF6B93B" },
+  "style": { "background": "FF161616" },
+  "pages": [
+    {
+      "name": "CHOP",
+      "controls": [
+        { "param": "Sample",      "widget": "knob", "overlay": "menu" },
+        { "param": "Key Mode",    "widget": "switch" },
+        { "param": "Root Note",   "widget": "knob", "overlay": "menu" },
+        { "param": "Volume",      "widget": "fader" },
+
+        { "param": "Chop By",     "widget": "switch" },
+        { "param": "Pad Map",     "widget": "switch" },
+        { "param": "Tune",        "widget": "knob", "polarity": "bipolar" },
+        { "param": "One Shot",    "widget": "switch" },
+
+        { "param": "Chops",       "widget": "knob" },
+        { "param": "First Note",  "widget": "knob", "overlay": "menu" },
+        { "param": "Fine",        "widget": "knob", "polarity": "bipolar" },
+        { "param": "Reverse",     "widget": "switch" },
+
+        { "param": "Sensitivity", "widget": "knob" },
+        { "param": "Chop",        "widget": "knob" },
+        { "param": "Velocity",    "widget": "fader" },
+        { "param": "Mono",        "widget": "switch" }
+      ]
+    },
+    {
+      "name": "SOUND",
+      "controls": [
+        { "param": "Attack",    "widget": "fader" },
+        { "param": "Filter",    "widget": "knob", "polarity": "bipolar" },
+        { "param": "Loop",      "widget": "switch" },
+        "empty",
+
+        { "param": "Decay",     "widget": "fader" },
+        { "param": "Resonance", "widget": "knob" },
+        "empty",
+        "empty",
+
+        { "param": "Sustain",   "widget": "fader" },
+        "empty",
+        "empty",
+        "empty",
+
+        { "param": "Release",   "widget": "fader" }
+      ]
+    }
+  ]
+}

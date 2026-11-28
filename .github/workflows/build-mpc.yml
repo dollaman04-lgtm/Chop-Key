@@ -1,0 +1,63 @@
+name: MPC standalone plugin (Key 37, Live III and other MPCs)
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  # Akai's official MPC Plugin SDK (MIT), pinned so builds stay repeatable
+  SDK_REPO: https://github.com/inmusic-software/mpc-plugin-builder-sdk.git
+  SDK_COMMIT: c2a720c87dd68cec2d95fe0382099f9b279c3707
+
+jobs:
+  mpc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Get the MPC Plugin SDK
+        run: |
+          git clone --filter=blob:none "$SDK_REPO" sdk
+          git -C sdk checkout "$SDK_COMMIT"
+          cp -r mpc/ChopKey sdk/plugins/ChopKey
+
+      - name: Build for 32-bit MPCs (Key 37, Live II, One...) and 64-bit MPCs (Live III, XL)
+        run: python sdk/tools/build.py sdk/plugins/ChopKey
+
+      - name: Test in Akai's MPC host simulator
+        run: |
+          sdk/.sdk-tools/host_sim sdk/plugins/ChopKey/build/native/chopkey.so test --notes 36,37,38,39,40,41 \
+            --wav sdk/plugins/ChopKey/build/test.wav | tee host_sim.txt
+          grep -q "^Result: PASS" host_sim.txt
+
+      - name: Engine tests (chopping, key maps, pitch, state)
+        run: |
+          c++ -std=c++17 -O2 -Isdk/framework -Impc/ChopKey/src mpc/tests/engine_test.cpp -o engine_test
+          MPC_PLUGIN_FOLDER=mpc/ChopKey ./engine_test
+
+      - name: Package for USB / SD card install
+        run: |
+          python sdk/tools/package.py sdk/plugins/ChopKey --out dist
+          ls -la dist
+
+      - name: Upload the MPC zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChopKey-MPC
+          path: dist/*.zip
+
+      - name: Publish to Releases (version tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.zip
