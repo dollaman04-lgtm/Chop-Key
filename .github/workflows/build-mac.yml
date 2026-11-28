@@ -1,0 +1,38 @@
+name: Mac installer (AU, VST3, CLAP, Standalone)
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  mac:
+    runs-on: macos-14
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build plugins and make the DMG
+        run: |
+          chmod +x build_mac.sh make_installer.sh install_stems.sh
+          ./make_installer.sh
+
+      - name: Upload the DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChopKey-mac
+          path: |
+            dist/*.dmg
+            dist/*.pkg
+
+      - name: Publish to Releases (version tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.dmg
+            dist/*.pkg

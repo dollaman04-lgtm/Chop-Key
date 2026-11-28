@@ -1,0 +1,10 @@
+build/
+dist/
+JUCE/
+.tools/
+build_log.txt
+build_status.txt
+*.DS_Store
+mpc/build/
+mpc/.sdk/
+mpc/dist/
