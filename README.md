@@ -15,8 +15,8 @@ Get the latest version from the **[Releases page](https://github.com/dollaman04-
 | **ChopKey-x.x.x.pkg** | The same installer without the disk image. |
 | **chopkey-x.x.x-mpc.zip** | **ChopKey for MPC standalone** (Key 37, Key 61, Live, Live II, Live III, One, X, XL, Force). Unzip it into a `VST2 Plugins` folder on a USB stick or SD card. See [mpc/ChopKey/README.md](mpc/ChopKey/README.md). |
 
-Every push to `main` builds both in GitHub Actions. Pushing a tag like `v1.0.1` also
-publishes them on the Releases page.
+Every push to `main` builds both in GitHub Actions and updates the release named after the
+version in `CMakeLists.txt` (`project(ChopKey VERSION 1.0.0 ...)`). Raise that number to start a new release.
 
 **About VST2:** current Macs and DAWs use AU, VST3 and CLAP, and Steinberg no longer licenses
 the VST2 SDK. So the desktop ChopKey ships as AU + VST3 + CLAP, which together cover every

@@ -3,7 +3,6 @@ name: MPC standalone plugin (Key 37, Live III and other MPCs)
 on:
   push:
     branches: [main]
-    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -56,8 +55,21 @@ jobs:
           name: ChopKey-MPC
           path: dist/*.zip
 
-      - name: Publish to Releases (version tags only)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Read the version number
+        id: ver
+        run: echo "version=$(sed -n 's/^project(ChopKey VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)" >> "$GITHUB_OUTPUT"
+
+      - name: Publish to the Releases page
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/*.zip
+          tag_name: v${{ steps.ver.outputs.version }}
+          name: ChopKey ${{ steps.ver.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          make_latest: true
+          overwrite_files: true
+          body: |
+            **Mac (Logic, MPC software, Ableton, FL Studio, Bitwig, Reaper...):** download the .dmg, open it, double-click ChopKey Installer.pkg. Installs AU, VST3, CLAP and the standalone app.
+
+            **MPC standalone (Key 37, Key 61, Live, Live II, Live III, One, X, XL, Force):** download the -mpc.zip, unzip, copy the "JR Audio - VST - ChopKey" folder into a "VST2 Plugins" folder on a USB stick / SD card. Needs MPC OS 3.10.1+ with Preferences > Enhancements (Beta) > External Plugin Support turned on.
+          files: |
+            dist/*.zip
