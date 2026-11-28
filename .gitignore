@@ -1,6 +1,6 @@
 build/
 dist/
-JUCE/
+/JUCE
 .tools/
 build_log.txt
 build_status.txt
