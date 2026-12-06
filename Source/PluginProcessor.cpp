@@ -20,7 +20,6 @@ namespace ID
     static const char* keyShift   = "keyShift";
     static const char* sync       = "sync";
     static const char* padBank    = "padBank";
-    static const char* padBase    = "padBaseNote";
     static const char* stemParams[] = { "stemVocals", "stemDrums", "stemBass", "stemOther" };
 }
 
@@ -55,8 +54,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout ChopKeyProcessor::createLayo
     auto noteAttr = AudioParameterIntAttributes().withStringFromValueFunction ([] (int v, int) { return noteName (v); });
 
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ID::mode, 1 }, "Key Mode",
-                                                        StringArray { "Slice", "Zones", "Chromatic", "MPC Pads" }, 0));
-    layout.add (std::make_unique<AudioParameterInt> (ParameterID { ID::baseNote, 1 }, "First Key", 0, 127, 48, noteAttr));
+                                                        StringArray { "Pads + Keys", "Zones", "Chromatic" }, 0));
+    layout.add (std::make_unique<AudioParameterInt> (ParameterID { ID::baseNote, 1 }, "Pad A01 Note", 0, 127, 36, noteAttr));
     layout.add (std::make_unique<AudioParameterInt> (ParameterID { ID::zoneWidth, 1 }, "Keys per Chop", 2, 24, 5));
     layout.add (std::make_unique<AudioParameterInt> (ParameterID { ID::rootNote, 1 }, "Root Key", 0, 127, 60, noteAttr));
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ID::chopMethod, 1 }, "Chop By",
@@ -99,7 +98,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout ChopKeyProcessor::createLayo
 
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ID::padBank, 1 }, "Pad Bank",
                                                         StringArray { "A", "B", "C", "D", "E", "F", "G", "H" }, 0));
-    layout.add (std::make_unique<AudioParameterInt> (ParameterID { ID::padBase, 1 }, "Pad 1 Note", 0, 112, 36, noteAttr));
 
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ID::threshold, 1 }, "Rec Threshold",
                                                        NormalisableRange<float> (-70.0f, 0.0f, 0.5f), -45.0f, fmt (db)));
@@ -108,7 +106,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout ChopKeyProcessor::createLayo
 }
 
 //==============================================================================
-static const char* listenedParams[] = { ID::mode, ID::baseNote, ID::zoneWidth, ID::rootNote, ID::padBank, ID::padBase,
+static const char* listenedParams[] = { ID::mode, ID::baseNote, ID::zoneWidth, ID::rootNote, ID::padBank,
                                         ID::stretch, ID::keyShift, ID::sync,
                                         "stemVocals", "stemDrums", "stemBass", "stemOther" };
 
@@ -135,6 +133,7 @@ ChopKeyProcessor::ChopKeyProcessor()
     engineParams.bendRange = raw ("bendRange");
 
     for (auto& n : noteToSlice) n.store (-1);
+    for (auto& n : slotChop) n.store (-1);
     padSlice.fill (-1);
 
     for (int i = 0; i < 48; ++i)
@@ -184,6 +183,7 @@ void ChopKeyProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
             v->prepare (sampleRate, samplesPerBlock);
 
     inputCopy.setSize (2, juce::jmax (1, samplesPerBlock));
+    filteredMidi.ensureSize (4096);
     outGain.reset (sampleRate, 0.02);
     outGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (param (ID::gain)));
 
@@ -224,20 +224,53 @@ void ChopKeyProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     handleRecording (inputCopy, n, inChannels > 0);
 
     keyboardState.processNextMidiBuffer (midi, 0, n, true);
+
+    // Pads + Keys: a key / pad whose slot is empty doesn't play, it chops the sample
+    // at the playhead (or starts playback if nothing is playing yet).
+    const bool padsMode = paramInt (ID::mode) == ModeSlice;
+    const int firstNote = paramInt (ID::baseNote);
+    bool consumed = false;
+    filteredMidi.clear();
     for (const auto m : midi)
     {
         const auto msg = m.getMessage();
-        if (! msg.isNoteOn())
-            continue;
-        int s = -1;
-        if (msg.getChannel() == Channels::audition)     s = msg.getNoteNumber();
-        else if (msg.getChannel() != Channels::preview) s = getSliceForNote (msg.getNoteNumber());
-        if (s >= 0)
+        const int ch = msg.getChannel();
+        if (msg.isNoteOn() && ch != Channels::preview && ch != Channels::audition && padsMode)
         {
-            lastSlice.store (s);
-            triggerCount.fetch_add (1);
+            const int slot = msg.getNoteNumber() - firstNote;
+            if (juce::isPositiveAndBelow (slot, numPads))
+            {
+                lastSlot.store (slot);
+                triggerCount.fetch_add (1);
+                if (slotChop[(size_t) slot].load() < 0)
+                {
+                    int start1, size1, start2, size2;
+                    tapFifo.prepareToWrite (1, start1, size1, start2, size2);
+                    if (size1 > 0)
+                        tapBuffer[(size_t) start1] = { slot, engineParams.previewPosition.load() };
+                    tapFifo.finishedWrite (size1 + size2);
+                    consumed = true;
+                    continue;   // no sound: it's a chop, not a hit
+                }
+                const int s = slotChop[(size_t) slot].load();
+                if (s >= 0) lastSlice.store (s);
+            }
         }
+        else if (msg.isNoteOn())
+        {
+            int s = -1;
+            if (ch == Channels::audition)     s = msg.getNoteNumber();
+            else if (ch != Channels::preview) s = getSliceForNote (msg.getNoteNumber());
+            if (s >= 0)
+            {
+                lastSlice.store (s);
+                triggerCount.fetch_add (1);
+            }
+        }
+        filteredMidi.addEvent (msg, m.samplePosition);
     }
+    if (consumed)
+        midi.swapWith (filteredMidi);
 
     buffer.clear();
     synth.renderNextBlock (buffer, midi, 0, n);
@@ -371,6 +404,22 @@ void ChopKeyProcessor::handlePendingUpdates()
 
     if (remixPending.exchange (false))
         remix();
+
+    // live chops from MIDI keys / MPC pads
+    {
+        int start1, size1, start2, size2;
+        const int ready = tapFifo.getNumReady();
+        if (ready > 0)
+        {
+            tapFifo.prepareToRead (ready, start1, size1, start2, size2);
+            std::vector<TapEvent> taps;
+            for (int i = 0; i < size1; ++i) taps.push_back (tapBuffer[(size_t) (start1 + i)]);
+            for (int i = 0; i < size2; ++i) taps.push_back (tapBuffer[(size_t) (start2 + i)]);
+            tapFifo.finishedRead (size1 + size2);
+            for (auto& t : taps)
+                applyTap (t.slot, t.playedPos);
+        }
+    }
 
     // Follow the host tempo
     if (param (ID::sync) > 0.5f && getSampleBpm() > 0.0)
@@ -743,7 +792,12 @@ void ChopKeyProcessor::setSample (SamplePtr newSource, bool rechop)
         stemKey = {};
         sampleBpm = bpm;
         if (rechop)
-            padSlice.fill (-1);   // new sample: pads get its chops
+        {
+            padSlice.fill (-1);              // new sample: empty pads, ready to chop
+            slicePoints = newSource ? std::vector<int> { 0 } : std::vector<int> {};
+            sliceTunes.assign (slicePoints.size(), 0.0f);
+            selectedSlice = 0;
+        }
         if (! rechop)
         {
             const int len = source ? source->length() : 0;
@@ -757,11 +811,10 @@ void ChopKeyProcessor::setSample (SamplePtr newSource, bool rechop)
         }
     }
 
-    if (rechop)
-        autoChop();
-    else
-        rebuildSounds();
+    rebuildSounds();
     startRender();
+    if (rechop && newSource != nullptr)
+        postMessage ("Press PLAY and tap pads or keys to chop - or press AUTO CHOP");
 }
 
 SamplePtr ChopKeyProcessor::getSource() const   { const juce::ScopedLock sl (dataLock); return source; }
@@ -789,10 +842,10 @@ void ChopKeyProcessor::autoChop()
         slicePoints = pts;
         sliceTunes.assign (pts.size(), 0.0f);
         selectedSlice = 0;
-        for (auto& p : padSlice)
-            if (p >= (int) pts.size()) p = -1;
+        padSlice.fill (-1);
+        for (size_t i = 0; i < padSlice.size() && i < pts.size(); ++i)
+            padSlice[i] = (int) i;          // chop 1 on A01, chop 2 on A02...
     }
-    autoFillPadsIfEmpty();
     rebuildSounds();
 }
 
@@ -939,15 +992,11 @@ int ChopKeyProcessor::getNoteForSlice (int index) const
     {
         case ModeZones:     return juce::jmin (127, paramInt (ID::baseNote) + index * paramInt (ID::zoneWidth));
         case ModeChromatic: return paramInt (ID::rootNote);
-        case ModePads:
-        {
-            const int bank = paramInt (ID::padBank);
-            for (int k = 0; k < 16; ++k)
-                if (getPadSlice (bank * 16 + k) == index)
-                    return getPadNote (k);
+        default:
+            for (int p = 0; p < numPads; ++p)
+                if (getPadSlice (p) == index)
+                    return getSlotNote (p);
             return -1;
-        }
-        default:            return juce::jmin (127, paramInt (ID::baseNote) + index);
     }
 }
 
@@ -956,7 +1005,7 @@ juce::String ChopKeyProcessor::describeSliceKeys (int index) const
     const int mode = paramInt (ID::mode);
     if (mode == ModeChromatic)
         return index == getSelectedSlice() ? "all keys (root " + noteName (paramInt (ID::rootNote)) + ")" : "not on the keys";
-    if (mode == ModePads)
+    if (mode == ModeSlice)
     {
         juce::StringArray where;
         const char banks[] = "ABCDEFGH";
@@ -965,8 +1014,6 @@ juce::String ChopKeyProcessor::describeSliceKeys (int index) const
                 where.add (juce::String::charToString (banks[p / 16]) + juce::String (p % 16 + 1).paddedLeft ('0', 2));
         return where.isEmpty() ? "no pad" : "pad " + where.joinIntoString (", ");
     }
-    if (mode == ModeSlice && paramInt (ID::baseNote) + index > 127)
-        return "off the keyboard";
     const int lo = getNoteForSlice (index);
     if (mode == ModeZones)
         return lo > 127 ? "off the keyboard" : noteName (lo) + " - " + noteName (juce::jmin (127, lo + paramInt (ID::zoneWidth) - 1));
@@ -976,12 +1023,10 @@ juce::String ChopKeyProcessor::describeSliceKeys (int index) const
 juce::String ChopKeyProcessor::shortKeyLabel (int index) const
 {
     const int mode = paramInt (ID::mode);
-    if (mode == ModeChromatic || mode == ModePads)
-        return {};
-    if (mode == ModeSlice && paramInt (ID::baseNote) + index > 127)
+    if (mode == ModeChromatic)
         return {};
     const int lo = getNoteForSlice (index);
-    return lo > 127 ? juce::String() : noteName (lo);
+    return (lo < 0 || lo > 127) ? juce::String() : noteName (lo);
 }
 
 void ChopKeyProcessor::triggerSlice (int index, bool on, float velocity)
@@ -1061,7 +1106,109 @@ void ChopKeyProcessor::setPadBank (int bank)
     p->setValueNotifyingHost (p->convertTo0to1 ((float) juce::jlimit (0, 7, bank)));
 }
 
-int ChopKeyProcessor::getPadNote (int padInBank) const { return juce::jmin (127, paramInt (ID::padBase) + padInBank); }
+int ChopKeyProcessor::getPadNote (int padInBank) const { return getSlotNote (paramInt (ID::padBank) * 16 + padInBank); }
+
+int ChopKeyProcessor::getSlotNote (int slot) const
+{
+    const int n = paramInt (ID::baseNote) + slot;
+    return juce::isPositiveAndBelow (n, 128) ? n : -1;
+}
+
+int ChopKeyProcessor::getNumAssignedSlots() const
+{
+    const juce::ScopedLock sl (dataLock);
+    return (int) std::count_if (padSlice.begin(), padSlice.end(), [] (int p) { return p >= 0; });
+}
+
+void ChopKeyProcessor::pressSlot (int slot, bool down, float velocity)
+{
+    if (! juce::isPositiveAndBelow (slot, numPads))
+        return;
+    const int chop = getPadSlice (slot);
+    const int note = getSlotNote (slot);
+    const bool padsMode = paramInt (ID::mode) == ModeSlice;
+    if (down)
+    {
+        lastSlot.store (slot);
+        triggerCount.fetch_add (1);
+        if (chop < 0)
+        {
+            if (getSample() != nullptr)
+                applyTap (slot, isPreviewPlaying() ? engineParams.previewPosition.load() : -1.0);
+            return;
+        }
+        setSelectedSlice (chop);
+    }
+    // play it the same way a MIDI key would, so the piano lights up too
+    if (padsMode && note >= 0)
+    {
+        if (down) keyboardState.noteOn (1, note, velocity);
+        else      keyboardState.noteOff (1, note, 0.0f);
+    }
+    else if (chop >= 0)
+        triggerSlice (chop, down, velocity);
+}
+
+int ChopKeyProcessor::insertChopAt (int pos)
+{
+    const juce::ScopedLock sl (dataLock);
+    const int len = mixed ? mixed->length() : 0;
+    if (len <= 0 || slicePoints.empty())
+        return -1;
+    pos = juce::jlimit (0, len - 1, pos);
+    const int tolerance = (int) (mixed->sampleRate * 0.01);
+    // re-use a cut that's already there
+    for (size_t i = 0; i < slicePoints.size(); ++i)
+        if (std::abs (slicePoints[i] - pos) <= tolerance)
+            return (int) i;
+    if (pos < 64 || (int) slicePoints.size() >= maxChops)
+    {
+        int idx = 0;     // too close to the start, or full: use the chop it falls in
+        for (size_t i = 0; i < slicePoints.size(); ++i)
+            if (slicePoints[i] <= pos) idx = (int) i;
+        return idx;
+    }
+    auto it = std::upper_bound (slicePoints.begin(), slicePoints.end(), pos);
+    const auto idx = (size_t) std::distance (slicePoints.begin(), it);
+    slicePoints.insert (it, pos);
+    sliceTunes.insert (sliceTunes.begin() + (long) idx, 0.0f);
+    for (auto& p : padSlice)
+        if (p >= (int) idx) ++p;      // pads keep pointing at the same audio
+    return (int) idx;
+}
+
+void ChopKeyProcessor::applyTap (int slot, double playedPos)
+{
+    if (getSample() == nullptr || ! juce::isPositiveAndBelow (slot, numPads))
+        return;
+
+    int chop = -1;
+    if (playedPos < 0.0)
+    {
+        // Nothing playing: start the sample. The very first tap also takes the start of the sample.
+        const bool first = getNumAssignedSlots() == 0;
+        previewPlay();
+        if (! first)
+            return;
+        chop = 0;
+        postMessage ("Chopping live - hit pads or keys while it plays");
+    }
+    else
+    {
+        const int pos = (int) std::lround (playedPos / juce::jmax (1.0e-6, getPlayedRatio()));
+        // tiny pre-roll so the hit you tapped on isn't cut off
+        const int preRoll = (int) (getSample()->sampleRate * 0.005);
+        chop = insertChopAt (juce::jmax (0, pos - preRoll));
+    }
+    if (chop < 0)
+        return;
+    {
+        const juce::ScopedLock sl (dataLock);
+        padSlice[(size_t) slot] = chop;
+        selectedSlice = chop;
+    }
+    rebuildSounds();
+}
 
 void ChopKeyProcessor::triggerPad (int pad, bool on, float velocity)
 {
@@ -1142,14 +1289,15 @@ void ChopKeyProcessor::rebuildSounds()
             add (i, 0, 127, paramInt (ID::rootNote), SliceSound::Kind::Normal);
             map.fill ((int) i);
         }
-        else if (mode == ModePads)
+        else if (mode == ModeSlice)
         {
-            const int bank = paramInt (ID::padBank);
-            for (int k = 0; k < 16; ++k)
+            for (int slot = 0; slot < numPads; ++slot)
             {
-                const int sl = pads[(size_t) (bank * 16 + k)];
-                const int note = getPadNote (k);
-                if (sl >= 0 && sl < (int) pts.size() && note <= 127)
+                const int sl = pads[(size_t) slot];
+                const int note = baseNote + slot;
+                if (note > 127)
+                    break;
+                if (sl >= 0 && sl < (int) pts.size())
                 {
                     add ((size_t) sl, note, note, note, SliceSound::Kind::Normal);
                     map[(size_t) note] = sl;
@@ -1181,6 +1329,8 @@ void ChopKeyProcessor::rebuildSounds()
     synth.replaceSounds (newSounds);
     for (size_t k = 0; k < 128; ++k)
         noteToSlice[k].store (map[k]);
+    for (size_t k = 0; k < (size_t) numPads; ++k)
+        slotChop[k].store (k < pads.size() && pads[k] < (int) pts.size() ? pads[k] : -1);
     sendChangeMessage();
 }
 

@@ -17,7 +17,7 @@ class ChopKeyProcessor : public juce::AudioProcessor,
 {
 public:
     enum class RecState { Idle, Armed, Recording, Finished };
-    enum Mode { ModeSlice = 0, ModeZones, ModeChromatic, ModePads };
+    enum Mode { ModeSlice = 0, ModeZones, ModeChromatic };   // Slice = pads and keys share one map
     enum ChopMethod { ChopTransient = 0, ChopGrid };
 
     static constexpr int maxChops = 128;
@@ -85,7 +85,14 @@ public:
     /** Play / stop a chop from the screen, whatever the key mode. */
     void triggerSlice (int index, bool on, float velocity = 0.9f);
 
-    //== MPC pads =================================================================
+    //== Pads (128 slots, shown as the colour grid and as MPC banks A-H) =========
+    // Slot s plays on MIDI note (First Note + s): A01 = C1 (36) by default, so the
+    // on-screen pads, the piano, a MIDI keyboard and MPC pads all hit the same slot.
+    void pressSlot (int slot, bool down, float velocity = 0.9f);   // on-screen pad
+    int getSlotNote (int slot) const;          // -1 if off the MIDI range
+    int getLastSlot() const                    { return lastSlot.load(); }
+    int getNumAssignedSlots() const;
+    bool isLiveChopping()                      { return isPreviewPlaying(); }
     int getPadSlice (int pad) const;
     void assignPad (int pad, int slice);
     void clearPad (int pad);
@@ -174,6 +181,9 @@ private:
     void finishRecording();
     void retire (SamplePtr p);
     void autoFillPadsIfEmpty();
+    void applyTap (int slot, double playedPos);       // live chop: slot gets a new chop at the playhead
+    int insertChopAt (int samplePos);                 // returns the chop index (re-uses a cut within 10 ms)
+    struct TapEvent { int slot; double playedPos; };
     void postMessage (const juce::String&);
     int paramInt (const char* id) const { return (int) std::lround (apvts.getRawParameterValue (id)->load()); }
     float param (const char* id) const  { return apvts.getRawParameterValue (id)->load(); }
@@ -199,6 +209,11 @@ private:
     juce::String message;
 
     std::array<std::atomic<int>, 128> noteToSlice;
+    std::array<std::atomic<int>, numPads> slotChop;   // audio-thread copy of padSlice
+    juce::AbstractFifo tapFifo { 128 };
+    std::array<TapEvent, 128> tapBuffer {};
+    juce::MidiBuffer filteredMidi;
+    std::atomic<int> lastSlot { -1 };
     std::atomic<bool> rebuildPending { false }, remixPending { false }, renderDirty { false };
     std::atomic<juce::uint32> renderDirtyTime { 0 };
     std::atomic<int> renderGen { 0 };

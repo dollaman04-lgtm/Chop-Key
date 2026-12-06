@@ -135,6 +135,8 @@ int main()
     std::cout << "Chopping\n";
     proc.setSample (makeBeat(), true);
     proc.waitForRender (2000);
+    CHECK (proc.getNumSlices() == 1 && proc.getNumAssignedSlots() == 0, "a new sample starts unchopped, pads empty (ready to chop live)");
+    proc.autoChop();
     auto pts = proc.getSlicePoints();
     CHECK (pts.size() == 4, "hit detection finds the 4 hits (found " + std::to_string (pts.size()) + ")");
     setParam (proc, "chopMethod", 1.0f);
@@ -195,6 +197,7 @@ int main()
     std::cout << "Chops follow the stretch\n";
     {
         proc.setSample (makeBeat (4, 0.5), true);
+        proc.autoChop();
         setParam (proc, "mode", 0.0f);
         setParam (proc, "baseNote", 48.0f);
         proc.waitForRender (5000);
@@ -228,27 +231,79 @@ int main()
         proc.waitForRender (60000);
     }
 
-    std::cout << "MPC pads\n";
+    std::cout << "Pads + keys share one map\n";
     {
         proc.setSample (makeBeat (4, 0.5), true);
         proc.waitForRender (5000);
-        CHECK (proc.getPadSlice (0) == 0 && proc.getPadSlice (3) == 3 && proc.getPadSlice (4) == -1, "chops auto-fill A01-A04");
-        proc.assignPad (16 + 5, 2);   // B06 = chop 3
-        proc.movePad (0, 15);          // A01 -> A16
-        CHECK (proc.getPadSlice (21) == 2 && proc.getPadSlice (15) == 0 && proc.getPadSlice (0) == -1, "drop onto B06 and move A01 to A16");
-        setParam (proc, "mode", 3.0f);   // keys play MPC pads
-        proc.setPadBank (1);
-        proc.handlePendingUpdates();
-        CHECK (proc.getSliceForNote (36 + 5) == 2, "bank B: pad 6 (note 41) plays chop 3");
-        auto b = play (proc, 41, 0.3);
-        CHECK (std::abs (frequencyOf (b, 2400, 4800) - 90.0) < 10.0, "it sounds like chop 3 (90 Hz)");
-        proc.setPadBank (0);
-        proc.handlePendingUpdates();
-        CHECK (proc.getSliceForNote (36 + 15) == 0 && proc.getSliceForNote (36) == -1, "bank A: pad 16 plays chop 1, pad 1 empty");
-        proc.clearPad (15);
-        CHECK (proc.getPadSlice (15) == -1, "right-click clears a pad");
         setParam (proc, "mode", 0.0f);
+        setParam (proc, "baseNote", 36.0f);
         proc.handlePendingUpdates();
+        proc.autoChop();
+        CHECK (proc.getPadSlice (0) == 0 && proc.getPadSlice (3) == 3 && proc.getPadSlice (4) == -1, "AUTO CHOP lays chops 1-4 on pads A01-A04");
+        CHECK (proc.getSlotNote (0) == 36 && proc.getSlotNote (15) == 51 && proc.getSlotNote (16) == 52, "A01 = C1 (36) ... A16 = 51, B01 = 52");
+        CHECK (proc.getSliceForNote (38) == 2, "MIDI note 38 = pad A03 = chop 3");
+        auto b = play (proc, 38, 0.3);
+        CHECK (std::abs (frequencyOf (b, 2400, 4800) - 90.0) < 10.0, "playing note 38 sounds like chop 3 (90 Hz)");
+        proc.movePad (2, 21);   // drag A03 onto B06
+        proc.handlePendingUpdates();
+        CHECK (proc.getSliceForNote (36 + 21) == 2 && proc.getSliceForNote (38) == -1, "moving a pad moves its note with it (B06 = note 57)");
+        proc.pressSlot (21, true);
+        auto c = play (proc, -1, 0.3);
+        proc.pressSlot (21, false);
+        CHECK (std::abs (frequencyOf (c, 2400, 4800) - 90.0) < 10.0 && proc.getLastSlot() == 21, "clicking pad B06 on screen plays the same chop");
+        proc.clearPad (21);
+        CHECK (proc.getPadSlice (21) == -1, "right-click clears a pad");
+    }
+
+    std::cout << "Live chop (PLAY, then hit pads / keys)\n";
+    {
+        // runs the plugin without stopping anything; optional note-on in the first block
+        auto run = [&] (int note, double seconds)
+        {
+            const int total = juce::jmax (BLOCK, (int) (seconds * SR));
+            juce::AudioBuffer<float> buf (2, BLOCK);
+            for (int pos = 0; pos < total; pos += BLOCK)
+            {
+                buf.clear();
+                juce::MidiBuffer midi;
+                if (pos == 0 && note >= 0) midi.addEvent (juce::MidiMessage::noteOn (1, note, (juce::uint8) 100), 0);
+                if (pos == BLOCK && note >= 0) midi.addEvent (juce::MidiMessage::noteOff (1, note), 0);
+                proc.processBlock (buf, midi);
+                proc.handlePendingUpdates();
+            }
+        };
+        proc.setSample (makeBeat (4, 0.5), true);
+        proc.waitForRender (5000);
+        run (36, 0.0);                       // first key: starts the sample and takes its start
+        CHECK (proc.getPadSlice (0) == 0, "first key (A01) starts playback and gets the start of the sample");
+        run (-1, 0.0);
+        CHECK (proc.isPreviewPlaying(), "the sample is playing");
+        run (-1, 0.48);
+        run (37, 0.5);                       // tap A02 at about 0.5 s
+        run (38, 0.5);                       // tap A03 at about 1.0 s
+        const auto pts = proc.getSlicePoints();
+        CHECK (pts.size() == 3, "two taps made two new chops (" + std::to_string (pts.size()) + " chops)");
+        if (pts.size() == 3)
+        {
+            const double t1 = pts[1] / SR, t2 = pts[2] / SR;
+            std::cout << "    taps landed at " << t1 << " s and " << t2 << " s\n";
+            CHECK (std::abs (t1 - 0.5) < 0.04 && std::abs (t2 - 1.0) < 0.04, "each chop lands where it was tapped");
+        }
+        CHECK (proc.getPadSlice (1) == 1 && proc.getPadSlice (2) == 2, "the tapped pads hold their new chops");
+        proc.stopAllSound();
+        auto a2 = play (proc, 37, 0.4);
+        const double f2 = frequencyOf (a2, 2400 + (int) (0.03 * SR), 4800);
+        CHECK (std::abs (f2 - 200.0) < 15.0, "A02 now plays the chop tapped at 0.5 s (200 Hz, got " + str (f2) + ")");
+
+        proc.pressSlot (5, true);            // on-screen pad while stopped: starts playback, no chop yet
+        proc.pressSlot (5, false);
+        CHECK (proc.getPadSlice (5) == -1, "screen pad while stopped just starts playback");
+        run (-1, 1.6);
+        proc.pressSlot (5, true);            // ...then tapping it chops at ~1.5 s
+        proc.pressSlot (5, false);
+        CHECK (proc.getPadSlice (5) >= 0 && proc.getNumSlices() == 4, "tapping a screen pad while it plays chops too");
+        proc.stopAllSound();
+        proc.autoChop();
     }
 
     std::cout << "On-screen pads + preview\n";
@@ -341,6 +396,7 @@ print("STAGE done", flush=True)
     std::cout << "Save / reload\n";
     {
         proc.setSample (makeBeat(), true);
+        proc.autoChop();
         proc.setSliceTune (2, -3.0f);
         proc.assignPad (40, 1);
         setParam (proc, "stretch", 10.0f);
@@ -357,7 +413,7 @@ print("STAGE done", flush=True)
         CHECK (std::abs (proc2.getSliceTune (2) + 3.0f) < 0.01f, "per-chop tune saved");
         CHECK (proc2.getPadSlice (40) == 1, "pad assignments saved (C09)");
         CHECK (std::abs (proc2.getPlayedRatio() - proc.getPlayedRatio()) < 0.001, "tempo stretch restored");
-        CHECK (rms (play (proc2, 48, 0.3)) > 0.05, "reloaded project plays");
+        CHECK (rms (play (proc2, proc2.getSlotNote (0), 0.3)) > 0.05 && proc2.getNumSlices() == proc.getNumSlices(), "reloaded project plays pad A01");
         setParam (proc, "stretch", 0.0f);
         proc.waitForRender (60000);
     }
@@ -399,6 +455,7 @@ print("STAGE done", flush=True)
         }
         setParam (proc, "numSlices", 32.0f);
         proc.setSample (pic, true);
+        proc.autoChop();
         proc.waitForRender (5000);
         proc.setSelectedSlice (5);
         setParam (proc, "stretch", -25.0f);

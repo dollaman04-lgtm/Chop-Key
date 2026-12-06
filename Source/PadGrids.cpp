@@ -56,30 +56,29 @@ int ChopPadGrid::padAt (juce::Point<int> p) const
 
 void ChopPadGrid::paint (juce::Graphics& g)
 {
-    const int n = (int) model.points.size();
+    // The 128 pad slots: slot s = MIDI note (First Note + s). Same slots as MPC banks A-H.
     const int sel = proc.getSelectedSlice();
+    const char banks[] = "ABCDEFGH";
     for (int i = 0; i < cols * rows; ++i)
     {
         auto r = padBounds (i).toFloat();
-        const bool filled = i < n;
-        const bool lit = filled && i == model.flashSlice && model.flashAmount > 0.05f;
-        drawPad (g, r, model.chopColour (i), filled, filled && i == sel, lit || i == pressed, i == hover && filled, 4.0f);
-        if (! filled)
-            continue;
+        const int chop = proc.getPadSlice (i);
+        const bool filled = chop >= 0 && chop < (int) model.points.size();
+        const bool lit = i == model.flashSlot && model.flashAmount > 0.05f;
+        drawPad (g, r, filled ? model.chopColour (chop) : Theme::padEmpty, filled, filled && chop == sel,
+                 lit || i == pressed, i == hover, 4.0f);
 
-        const auto ink = inkFor (model.chopColour (i));
-        g.setColour (ink.withAlpha (0.85f));
-        g.setFont (juce::FontOptions (11.0f).withStyle ("Bold"));
-        g.drawText (juce::String (i + 1), r.reduced (5, 2).toNearestInt(), juce::Justification::topLeft);
-        const auto key = proc.shortKeyLabel (i);
-        if (key.isNotEmpty() && r.getHeight() > 26)
+        const auto ink = filled ? inkFor (model.chopColour (chop)) : Theme::textDim;
+        g.setColour (ink.withAlpha (filled ? 0.9f : 0.55f));
+        g.setFont (juce::FontOptions (10.5f).withStyle ("Bold"));
+        g.drawText (juce::String::charToString (banks[i / 16]) + juce::String (i % 16 + 1).paddedLeft ('0', 2),
+                    r.reduced (5, 2).toNearestInt(), juce::Justification::topLeft);
+        if (r.getHeight() > 26)
         {
-            auto tag = r.reduced (4, 3).removeFromBottom (13).removeFromRight (30);
-            g.setColour (juce::Colours::black.withAlpha (0.3f));
-            g.fillRoundedRectangle (tag, 3.0f);
-            g.setColour (ink);
-            g.setFont (juce::FontOptions (9.5f).withStyle ("Bold"));
-            g.drawText (key, tag.toNearestInt(), juce::Justification::centred);
+            const int note = proc.getSlotNote (i);
+            g.setFont (juce::FontOptions (9.5f));
+            g.drawText (note >= 0 ? ChopKeyProcessor::noteName (note) : juce::String ("-"),
+                        r.reduced (5, 3).toNearestInt(), juce::Justification::bottomRight);
         }
     }
 }
@@ -94,11 +93,15 @@ void ChopPadGrid::mouseDown (const juce::MouseEvent& e)
 {
     const int i = padAt (e.getPosition());
     dragStarted = false;
-    if (i < 0 || i >= (int) model.points.size())
+    if (i < 0)
         return;
+    if (e.mods.isPopupMenu())
+    {
+        proc.clearPad (i);
+        return;
+    }
     pressed = i;
-    proc.setSelectedSlice (i);
-    proc.triggerSlice (i, true, juce::jlimit (0.3f, 1.0f, e.pressure > 0.0f && e.pressure < 1.0f ? e.pressure : 0.9f));
+    proc.pressSlot (i, true, juce::jlimit (0.3f, 1.0f, e.pressure > 0.0f && e.pressure < 1.0f ? e.pressure : 0.9f));
     repaint();
 }
 
@@ -106,29 +109,43 @@ void ChopPadGrid::mouseDrag (const juce::MouseEvent& e)
 {
     if (pressed < 0 || dragStarted || e.getDistanceFromDragStart() < 6)
         return;
+    const int chop = proc.getPadSlice (pressed);
+    if (chop < 0)
+        return;
     dragStarted = true;
-    proc.triggerSlice (pressed, false);
+    proc.pressSlot (pressed, false);
     if (auto* dc = juce::DragAndDropContainer::findParentDragContainerFor (this))
     {
         auto r = padBounds (pressed);
         juce::Image img (juce::Image::ARGB, r.getWidth(), r.getHeight(), true);
         {
             juce::Graphics ig (img);
-            drawPad (ig, img.getBounds().toFloat(), model.chopColour (pressed), true, true, true, false, 4.0f);
-            ig.setColour (inkFor (model.chopColour (pressed)));
-            ig.setFont (juce::FontOptions (13.0f).withStyle ("Bold"));
-            ig.drawText (juce::String (pressed + 1), img.getBounds(), juce::Justification::centred);
+            drawPad (ig, img.getBounds().toFloat(), model.chopColour (chop), true, true, true, false, 4.0f);
         }
-        dc->startDragging ("chop:" + juce::String (pressed), this, juce::ScaledImage (img));
+        dc->startDragging ("pad:" + juce::String (pressed), this, juce::ScaledImage (img));
     }
 }
 
 void ChopPadGrid::mouseUp (const juce::MouseEvent&)
 {
     if (pressed >= 0 && ! dragStarted)
-        proc.triggerSlice (pressed, false);
+        proc.pressSlot (pressed, false);
     pressed = -1;
     dragStarted = false;
+    repaint();
+}
+
+bool ChopPadGrid::isInterestedInDragSource (const SourceDetails& d)
+{
+    return d.description.toString().startsWith ("pad:");
+}
+
+void ChopPadGrid::itemDropped (const SourceDetails& d)
+{
+    const int to = padAt (d.localPosition);
+    const int from = d.description.toString().fromFirstOccurrenceOf ("pad:", false, false).getIntValue();
+    if (to >= 0)
+        proc.movePad (from, to);
     repaint();
 }
 
@@ -145,6 +162,7 @@ MpcPadPanel::MpcPadPanel (UiModel& m) : model (m), proc (m.proc)
         addAndMakeVisible (btn);
     }
     fillBtn.setTooltip ("Put chops 1, 2, 3... on the pads starting at A01");
+    title.setTooltip ("Pad A01 = C1 (note 36), A02 = C#1... Bank B starts at E2 (52). Your MIDI keyboard and MPC pads play the same pads.");
     clearBtn.setTooltip ("Empty every pad in every bank");
     fillBtn.onClick = [this] { proc.fillPads (0); };
     clearBtn.onClick = [this] { proc.clearAllPads(); };
@@ -220,7 +238,7 @@ void MpcPadPanel::paint (juce::Graphics& g)
         auto r = padBounds (k).toFloat();
         const int s = proc.getPadSlice (bank * 16 + k);
         const bool filled = s >= 0 && s < (int) model.points.size();
-        const bool lit = filled && (s == model.flashSlice && model.flashAmount > 0.05f);
+        const bool lit = bank * 16 + k == model.flashSlot && model.flashAmount > 0.05f;
         const auto c = filled ? model.chopColour (s) : Theme::padEmpty;
         drawPad (g, r, c, filled, filled && s == sel, lit || k == pressed, k == dropHover, 6.0f);
         if (k == dropHover)
@@ -235,7 +253,8 @@ void MpcPadPanel::paint (juce::Graphics& g)
         g.drawText (juce::String::charToString (banks[bank]) + juce::String (k + 1).paddedLeft ('0', 2),
                     r.reduced (6, 4).toNearestInt(), juce::Justification::topLeft);
         g.setFont (juce::FontOptions (9.5f));
-        g.drawText (ChopKeyProcessor::noteName (proc.getPadNote (k)), r.reduced (6, 4).toNearestInt(), juce::Justification::bottomRight);
+        const int note = proc.getSlotNote (bank * 16 + k);
+        g.drawText (note >= 0 ? ChopKeyProcessor::noteName (note) : juce::String ("-"), r.reduced (6, 4).toNearestInt(), juce::Justification::bottomRight);
         if (filled)
         {
             g.setColour (ink);
@@ -257,10 +276,7 @@ void MpcPadPanel::mouseDown (const juce::MouseEvent& e)
         return;
     }
     pressed = k;
-    proc.triggerPad (globalPad (k), true);
-    const int s = proc.getPadSlice (globalPad (k));
-    if (s >= 0)
-        proc.setSelectedSlice (s);
+    proc.pressSlot (globalPad (k), true);
     repaint();
 }
 
@@ -269,7 +285,7 @@ void MpcPadPanel::mouseDrag (const juce::MouseEvent& e)
     if (pressed < 0 || dragStarted || e.getDistanceFromDragStart() < 6 || proc.getPadSlice (globalPad (pressed)) < 0)
         return;
     dragStarted = true;
-    proc.triggerPad (globalPad (pressed), false);
+    proc.pressSlot (globalPad (pressed), false);
     if (auto* dc = juce::DragAndDropContainer::findParentDragContainerFor (this))
     {
         auto r = padBounds (pressed);
@@ -286,7 +302,7 @@ void MpcPadPanel::mouseDrag (const juce::MouseEvent& e)
 void MpcPadPanel::mouseUp (const juce::MouseEvent&)
 {
     if (pressed >= 0 && ! dragStarted)
-        proc.triggerPad (globalPad (pressed), false);
+        proc.pressSlot (globalPad (pressed), false);
     pressed = -1;
     dragStarted = false;
     repaint();

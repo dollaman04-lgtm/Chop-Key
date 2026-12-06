@@ -16,11 +16,23 @@ Get the latest version from the **[Releases page](https://github.com/dollaman04-
 | **chopkey-x.x.x-mpc.zip** | **ChopKey for MPC standalone** (Key 37, Key 61, Live, Live II, Live III, One, X, XL, Force). Unzip it into a `VST2 Plugins` folder on a USB stick or SD card. See [mpc/ChopKey/README.md](mpc/ChopKey/README.md). |
 
 Every push to `main` builds both in GitHub Actions and updates the release named after the
-version in `CMakeLists.txt` (`project(ChopKey VERSION 1.0.0 ...)`). Raise that number to start a new release.
+version in `CMakeLists.txt` (`project(ChopKey VERSION 1.0.1 ...)`). Raise that number to start a new release.
 
 **About VST2:** current Macs and DAWs use AU, VST3 and CLAP, and Steinberg no longer licenses
 the VST2 SDK. So the desktop ChopKey ships as AU + VST3 + CLAP, which together cover every
 current DAW.
+
+## Chopping (live, like an MPC or Serato)
+
+1. Drag a sample (or a record you sampled) onto ChopKey. It loads **unchopped** and the pads are empty.
+2. Press **PLAY** - or just hit any pad or key, which starts it.
+3. While it plays, hit **empty** pads or keys. Each hit drops a chop right where the playhead is and puts it on that pad.
+4. Hit the pad again and it plays that chop. Don't want to tap? Press **AUTO CHOP**.
+
+Pads, the 128 colour grid, the piano and your controller all share one map:
+pad **A01 = C1 (MIDI note 36)**, A02 = 37 ... A16 = 51, **B01 = 52**, and so on.
+So a MIDI keyboard, MPC Live III or MPC Key 37 (pads in bank A sending notes 36-51) chops and plays the same pads.
+Change the starting note with **Pad A01 Note** in the settings (gear). Right-click a pad to clear it, drag pads to move them.
 
 ## What's on the screen
 
@@ -93,7 +105,7 @@ project that already has them opens with them ready.
 
 On your Mac, in Terminal: `cd ~/Music/ChopKey && ./make_installer.sh`
 
-That builds ChopKey if needed and makes **`dist/ChopKey-1.0.0.dmg`**. Send that one file.
+That builds ChopKey if needed and makes **`dist/ChopKey-1.0.1.dmg`**. Send that one file.
 Inside it are **ChopKey Installer.pkg** and **Read Me First.txt**. The other person
 double-clicks the installer and gets:
 

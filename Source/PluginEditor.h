@@ -74,7 +74,7 @@ private:
     juce::Label modeCaption, methodCaption, chopsCaption, sensCaption, info;
     juce::Slider chopsBox { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
     juce::Slider sensBar { juce::Slider::LinearBar, juce::Slider::NoTextBox };
-    juce::TextButton chopBtn { "CHOP" }, clearChopsBtn { "CLEAR" }, normBtn { "NORMALIZE" };
+    juce::TextButton chopBtn { "AUTO CHOP" }, clearChopsBtn { "CLEAR" }, normBtn { "NORMALIZE" };
     std::unique_ptr<APVTS::ComboBoxAttachment> modeAtt, methodAtt;
     std::unique_ptr<APVTS::SliderAttachment> stretchAtt, keyAtt, chopsAtt, sensAtt;
 

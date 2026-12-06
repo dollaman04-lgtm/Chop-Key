@@ -216,6 +216,23 @@ void WaveformView::drawOverlay (juce::Graphics& g, juce::Rectangle<int> r)
         return;
     }
 
+    if (model.shown != nullptr)
+    {
+        const bool playing = proc.isLiveChopping();
+        const int assigned = proc.getNumAssignedSlots();
+        if (assigned == 0 || playing)
+        {
+            const juce::String line = playing ? "LIVE CHOP  -  hit empty pads or keys to drop a chop at the playhead"
+                                              : "Press PLAY (or hit any pad / key) and tap pads or keys to chop  -  or press AUTO CHOP";
+            auto bar = r.removeFromTop (26).reduced (60, 3);
+            g.setColour (juce::Colour (0xe0101010));
+            g.fillRoundedRectangle (bar.toFloat(), 5.0f);
+            g.setColour (playing ? Theme::rec : Theme::gold);
+            g.setFont (juce::FontOptions (13.0f).withStyle ("Bold"));
+            g.drawText (line, bar, juce::Justification::centred);
+        }
+    }
+
     if (model.shown == nullptr)
     {
         g.setColour (Theme::textDim);

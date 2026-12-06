@@ -24,7 +24,7 @@ ChopKeyEditor::ChopKeyEditor (ChopKeyProcessor& p)
     addAndMakeVisible (logo);
     addAndMakeVisible (logoSub);
 
-    playBtn.setTooltip ("Play the whole sample (at the current tempo and key)");
+    playBtn.setTooltip ("Play the sample. While it plays, hit empty pads or keys to chop it right there.");
     playBtn.onClick = [this]
     {
         if (proc.isPreviewPlaying()) proc.previewStop();
@@ -231,8 +231,9 @@ ChopKeyEditor::ChopKeyEditor (ChopKeyProcessor& p)
     addAndMakeVisible (sensBar);
     chopBtn.setColour (juce::TextButton::buttonColourId, Theme::gold);
     chopBtn.setColour (juce::TextButton::textColourOffId, juce::Colour (0xff1a1a1a));
-    chopBtn.onClick = [this] { proc.autoChop(); setStatus (juce::String (proc.getNumSlices()) + " chops"); };
-    clearChopsBtn.setTooltip ("Remove all chops");
+    chopBtn.setTooltip ("Chop the whole sample automatically (at the hits, or on a grid) and lay the chops on pads A01 up");
+    chopBtn.onClick = [this] { proc.autoChop(); setStatus (juce::String (proc.getNumSlices()) + " chops on pads A01 up"); };
+    clearChopsBtn.setTooltip ("Remove all chops so you can chop again");
     clearChopsBtn.onClick = [this] { proc.clearChops(); };
     normBtn.onClick = [this] { proc.normalize(); setStatus ("Normalized"); };
     for (auto* b : { &chopBtn, &clearChopsBtn, &normBtn })
@@ -246,7 +247,7 @@ ChopKeyEditor::ChopKeyEditor (ChopKeyProcessor& p)
     for (auto [label, id] : std::initializer_list<std::pair<const char*, const char*>> {
              { "Decay", "decay" }, { "Sustain", "sustain" }, { "Resonance", "resonance" }, { "Tune", "tune" },
              { "Fine", "fine" }, { "Velocity", "velocity" }, { "Bend", "bendRange" }, { "Threshold", "threshold" },
-             { "First Key", "baseNote" }, { "Keys / Chop", "zoneWidth" }, { "Root Key", "rootNote" }, { "Pad 1 Note", "padBaseNote" } })
+             { "Pad A01 Note", "baseNote" }, { "Keys / Chop", "zoneWidth" }, { "Root Key", "rootNote" } })
         addKnob (label, id);
     sliceTune.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
     sliceTune.setRange (-24.0, 24.0, 1.0);
@@ -331,7 +332,7 @@ void ChopKeyEditor::applyViews()
     mpcPads.setVisible (showMpc);
     keyboard.setVisible (showKeys);
     for (auto* id : { "decay", "sustain", "resonance", "tune", "fine", "velocity", "bendRange", "threshold",
-                      "baseNote", "zoneWidth", "rootNote", "padBaseNote" })
+                      "baseNote", "zoneWidth", "rootNote" })
     {
         knobById[id]->slider.setVisible (showOptions);
         knobById[id]->label.setVisible (showOptions);
@@ -455,7 +456,7 @@ void ChopKeyEditor::resized()
         panels.push_back (o);
         o.reduce (8, 6);
         for (auto* id : { "decay", "sustain", "resonance", "tune", "fine", "velocity", "bendRange", "threshold",
-                          "baseNote", "zoneWidth", "rootNote", "padBaseNote" })
+                          "baseNote", "zoneWidth", "rootNote" })
             placeKnob (*knobById[id], o.removeFromLeft (80));
         auto st = o.removeFromLeft (80);
         sliceTuneLabel.setBounds (st.removeFromTop (14));
@@ -480,7 +481,7 @@ void ChopKeyEditor::resized()
         cap (sensCaption, b, 76);
         sensBar.setBounds (b.removeFromLeft (110).reduced (0, 9));
         b.removeFromLeft (14);
-        chopBtn.setBounds (b.removeFromLeft (76).reduced (0, 3));
+        chopBtn.setBounds (b.removeFromLeft (100).reduced (0, 3));
         b.removeFromLeft (6);
         clearChopsBtn.setBounds (b.removeFromLeft (64).reduced (0, 3));
         b.removeFromLeft (6);
@@ -602,6 +603,7 @@ void ChopKeyEditor::timerCallback()
     if (f > 0.0f || model.flashAmount > 0.0f || hasPlayhead || wasPlaying)
     {
         model.flashSlice = proc.getLastTriggeredSlice();
+        model.flashSlot = proc.getLastSlot();
         model.flashAmount = f;
         waveform.repaint();
         chopPads.repaint();
@@ -650,11 +652,7 @@ void ChopKeyEditor::timerCallback()
 //==============================================================================
 bool ChopKeyEditor::isInterestedInFileDrag (const juce::StringArray& files)
 {
-    for (auto& f : files)
-        for (auto* ext : { ".wav", ".aif", ".aiff", ".flac", ".mp3", ".ogg", ".m4a" })
-            if (f.endsWithIgnoreCase (ext))
-                return true;
-    return false;
+    return ! files.isEmpty();   // try anything (WAV, AIFF, FLAC, MP3, M4A, files dragged from a DAW...)
 }
 
 void ChopKeyEditor::filesDropped (const juce::StringArray& files, int, int)

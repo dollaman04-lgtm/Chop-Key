@@ -43,5 +43,6 @@ struct UiModel
     std::vector<juce::Colour> colours;
 
     int flashSlice = -1;
+    int flashSlot = -1;          // the pad slot that was just hit (MIDI, MPC pads or screen)
     float flashAmount = 0.0f;
 };

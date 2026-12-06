@@ -84,6 +84,8 @@ void SliceVoice::finish()
 {
     if (voiceId != 0 && params.latestVoice.load() == voiceId)
         params.playPosition.store (-1.0);
+    if (isPreview())
+        params.previewPosition.store (-1.0);
     adsr.reset();
     sound = nullptr;
     choking = false;
@@ -205,6 +207,8 @@ void SliceVoice::renderNextBlock (juce::AudioBuffer<float>& out, int startSample
 
     if (params.latestVoice.load() == voiceId)
         params.playPosition.store (position);
+    if (preview)
+        params.previewPosition.store (position);
 }
 
 //==============================================================================

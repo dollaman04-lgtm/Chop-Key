@@ -34,6 +34,7 @@ struct EngineParams
     std::atomic<int> voiceCounter { 0 };
     std::atomic<int> latestVoice { 0 };
     std::atomic<double> playPosition { -1.0 };
+    std::atomic<double> previewPosition { -1.0 };   // where the PLAY button's playback is (played samples)
 };
 
 /** One chop of the sample mapped to a range of keys. */

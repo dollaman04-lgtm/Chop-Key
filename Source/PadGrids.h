@@ -5,7 +5,7 @@
 #include "UiModel.h"
 
 /** 128 coloured chop pads (16 x 8). Click to play, drag one onto an MPC pad to assign it. */
-class ChopPadGrid : public juce::Component
+class ChopPadGrid : public juce::Component, public juce::DragAndDropTarget
 {
 public:
     static constexpr int cols = 16, rows = 8;
@@ -17,6 +17,8 @@ public:
     void mouseUp (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override { hover = -1; repaint(); }
+    bool isInterestedInDragSource (const SourceDetails&) override;
+    void itemDropped (const SourceDetails&) override;
 
 private:
     juce::Rectangle<int> padBounds (int index) const;
